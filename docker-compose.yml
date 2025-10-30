@@ -1,0 +1,114 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database (internal only)
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: safedip_db
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U user -d safedip_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend_net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # MongoDB Database (internal only)
+  mongodb:
+    image: mongo:7
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend_net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # FastAPI Backend
+  backend:
+    image: abiram289/safe-dip-analyzer-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - POSTGRES_URL=postgresql://user:password@postgres:5432/safedip_db
+      - MONGODB_URL=mongodb://mongodb:27017/safedip_images
+      - SECRET_KEY=your-secret-key-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - backend_net
+      - edge_net
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges
+    cap_drop:
+      - ALL
+    tmpfs: /tmp
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Frontend (Nginx serving Vite build)
+  frontend:
+    image: abiram289/safe-dip-analyzer-frontend
+    ports:
+      - "5173:8080"
+    environment:
+      - VITE_API_URL=http://backend:8000/api/v1
+    depends_on:
+      backend:
+        condition: service_started
+    networks:
+      - edge_net
+    security_opt:
+      - no-new-privileges
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "http://127.0.0.1:8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data:
+  mongodb_data:
+
+networks:
+  backend_net:
+  edge_net:
